@@ -1,11 +1,9 @@
 import streamlit as st
 import requests
 import pandas as pd
-
-API_URL = "http://localhost:8000/chat"
-
+import redis
 # --------------------------------------------------
-# PAGE CONFIG
+# CONFIG
 # --------------------------------------------------
 st.set_page_config(
     page_title="AI CRM Assistant",
@@ -13,112 +11,149 @@ st.set_page_config(
     layout="wide"
 )
 
-st.title("🤖 AI CRM Assistant")
+LOGIN_URL = "http://192.168.1.107:8000/login"
+CHAT_API_URL = "http://localhost:8005/chat"
 
 # --------------------------------------------------
-# SESSION STATE
+# SESSION STATE INIT
 # --------------------------------------------------
+if "token" not in st.session_state:
+    st.session_state.token = None
+
+if "user" not in st.session_state:
+    st.session_state.user = None
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
 # --------------------------------------------------
-# CHAT INPUT
+# SIDEBAR NAVIGATION
 # --------------------------------------------------
-user_input = st.chat_input("Ask something...")
 
-if user_input:
-    st.session_state.messages.append(("user", user_input))
 
-    try:
-        res = requests.post(
-            API_URL,
-            json={"message": user_input},
-            timeout=15
-        )
-        payload = res.json()
-        reply = payload.get("reply")
-    except Exception:
-        reply = {"type": "error", "message": "Backend not reachable"}
-
-    st.session_state.messages.append(("assistant", reply))
-
+# Optional user info
+if st.session_state.token:
+    st.sidebar.success("Logged in")
+    if st.sidebar.button("Logout"):
+        st.session_state.token = None
+        st.session_state.user = None
+        st.session_state.messages = []
+        st.rerun()
 
 # --------------------------------------------------
-# RENDER UI
+# LOGIN PAGE
 # --------------------------------------------------
-for role, msg in st.session_state.messages:
+if not st.session_state.token:
 
-    # -----------------------------
-    # USER MESSAGE
-    # -----------------------------
-    if role == "user":
-        st.chat_message("user").write(msg)
-        continue
 
-    # -----------------------------
-    # TICKETS TABLE (STYLISH)
-    # -----------------------------
-    if isinstance(msg, dict) and msg.get("type") == "tickets":
-        df = pd.DataFrame(msg["data"])
+    st.title("🔐 Login")
 
-        if df.empty:
-            st.warning("No tickets found.")
+    email = st.text_input("Email")
+    password = st.text_input("Password", type="password")
+
+    if st.button("Login"):
+        if not email or not password:
+            st.warning("Please enter email and password")
+        else:
+            try:
+                res = requests.post(
+                    LOGIN_URL,
+                    json={"email": email, "password": password},
+                    timeout=10
+                )
+
+                if res.status_code == 200:
+                    data = res.json()
+                    st.session_state.token = data["token"]
+
+                    st.session_state.user = data["user"]
+                    st.success("✅ Login successful!")
+                    st.rerun()
+                    
+                    
+                else:
+                    st.error(res.text)
+
+            except Exception as e:
+                st.error(f"Login failed: {e}")
+
+# --------------------------------------------------
+# CHATBOT PAGE
+# --------------------------------------------------
+else:
+
+    # 🔒 Auth guard
+    if not st.session_state.token:
+        st.warning("⚠️ Please login first to access the chatbot.")
+        st.stop()
+
+    st.title("🤖 AI CRM Assistant")
+    st.sidebar.subheader(f"Welcome, {st.session_state.user['name']}! ({st.session_state.user['mail']})")
+    st.sidebar.write(f"Role: {st.session_state.user['role']}")
+    headers = {
+        "Authorization": f"Bearer {st.session_state.token}"
+    }
+    # Chat input
+    user_input = st.chat_input("Ask something...")
+
+    if user_input:
+        st.session_state.messages.append(("user", user_input))
+
+        try:
+            res = requests.post(
+                CHAT_API_URL,
+                json={"message": user_input},
+                headers=headers,
+                timeout=15
+            )
+            payload = res.json()
+            reply = payload.get("reply")
+
+        except Exception:
+            reply = {"type": "error", "message": "Backend not reachable"}
+
+        st.session_state.messages.append(("assistant", reply))
+
+    # --------------------------------------------------
+    # RENDER CHAT
+    # --------------------------------------------------
+    for role, msg in st.session_state.messages:
+
+        if role == "user":
+            st.chat_message("user").write(msg)
             continue
 
-        # Rename columns
-        df = df.rename(columns={
-            "hubspot_id": "ID",
-            "title": "Title",
-            "priority": "Priority",
-            "status": "Status",
-            "created_at": "Created At"
-        })
+        # Tickets table
+        if isinstance(msg, dict) and msg.get("type") == "tickets":
+            df = pd.DataFrame(msg["data"])
 
-        # Normalize Priority
-        df["Priority"] = (
-            df["Priority"]
-            .fillna("Medium")
-            .str.capitalize()
-        )
+            if df.empty:
+                st.warning("No tickets found.")
+                continue
 
-        # Normalize Status
-        df["Status"] = df["Status"].replace({
-            "1": "Open",
-            "2": "InProgress",
-            "4": "Closed"
-        })
+            df = df.rename(columns={
+                "hubspot_id": "ID",
+                "title": "Title",
+                "priority": "Priority",
+                "status": "Status",
+                "created_at": "Created At"
+            })
 
-        # Optional: reorder columns
-        preferred_order = ["ID", "Title", "Priority", "Status"]
-        df = df[[c for c in preferred_order if c in df.columns ]]
-        
-        st.subheader("📋 Support Tickets")
-        st.dataframe(
-            df,
-            use_container_width=True,
-            hide_index=True
-        )
-        continue
+            df["Priority"] = df["Priority"].fillna("Medium").str.capitalize()
+            df["Status"] = df["Status"].replace({
+                "1": "Open",
+                "2": "In Progress",
+                "4": "Closed"
+            })
 
-    # -----------------------------
-    # SUCCESS MESSAGE
-    # -----------------------------
-    if isinstance(msg, str) and msg.startswith("✅"):
-        st.success(msg)
-        continue
+            st.subheader("📋 Support Tickets")
+            st.dataframe(df, use_container_width=True, hide_index=True)
+            continue
 
-    # -----------------------------
-    # WARNING / ERROR
-    # -----------------------------
-    if isinstance(msg, dict) and msg.get("type") == "error":
-        st.error(msg.get("message", "Something went wrong"))
-        continue
+        # Error message
+        if isinstance(msg, dict) and msg.get("type") == "error":
+            st.error(msg.get("message", "Something went wrong"))
+            continue
 
-    if isinstance(msg, str) and msg.startswith(("⚠️", "Please")):
-        st.warning(msg)
-        continue
-
-    # -----------------------------
-    # NORMAL ASSISTANT MESSAGE
-    # -----------------------------
-    st.chat_message("assistant").write(msg)
+        # Normal assistant text
+        st.chat_message("assistant").write(msg)

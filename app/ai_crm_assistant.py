@@ -10,6 +10,7 @@ from app.llm.agent import extract_json
 import re
 
 
+
 def extract_filters(message: str):
     message = message.lower()
 
@@ -19,6 +20,9 @@ def extract_filters(message: str):
     }
 
     # Detect closed tickets
+    if "inprogress" in message:
+        filters["status"] = "INPROGRESS"
+
     if "closed" in message:
         filters["status"] = "CLOSED"
 
@@ -43,18 +47,17 @@ async def run_ai(message: str):
     Decides what to do based on intent and routes
     to deterministic logic or AI reasoning.
     """
-
-    message_lower = message.lower()
+    
 
     # --------------------------------------------------
     # HARD ROUTE: VIEW TICKETS (NO AI THINKING)
     # --------------------------------------------------
-    if "view tickets" in message_lower or "table format" in message_lower:
-        tickets = await get_tickets()
-        return {
-            "type": "tickets",
-            "data": tickets
-        }
+    # if "view tickets" in message_lower or "table format" in message_lower:
+    #     tickets = await get_tickets()
+    #     return {
+    #         "type": "tickets",
+    #         "data": tickets
+    #     }
 
     # --------------------------------------------------
     # LLM INTENT ANALYSIS
@@ -64,6 +67,49 @@ async def run_ai(message: str):
     action = intent.get("action")
     data = intent.get("data", {})
 
+
+
+    if action == "VIEW_TICKETS":
+        filters = extract_filters(message)
+        tickets = await get_tickets(**filters)
+        print('- - - - - -  -- - - -- - - - -- - - - - -')
+        print(tickets)
+        filtered_tickets = []
+
+        for t in tickets:
+
+            keep = True
+
+            # ---------------- STATUS FILTER ----------------
+            if data.get("customer_mail") and t.get("customer_mail") != data["customer_mail"]:
+                keep = False
+
+            if data.get("status"):
+
+                status_map = {
+                    "open": "1",
+                    "inprogress": "2",
+                    "closed": "4"
+                }
+
+                expected_status = status_map.get(data["status"].lower())
+
+                if expected_status and t["status"] != expected_status:
+                    keep = False
+
+            # ---------------- PRIORITY FILTER ----------------
+            if data.get("priority"):
+
+                if t.get("priority") != data["priority"].upper():
+                    keep = False
+
+            if keep:
+                filtered_tickets.append(t)
+            
+        return {
+            "type": "tickets",
+            "data": filtered_tickets
+        }
     # --------------------------------------------------
     # INSIGHTS → ANALYSIS / RECOMMENDATIONS
     # --------------------------------------------------

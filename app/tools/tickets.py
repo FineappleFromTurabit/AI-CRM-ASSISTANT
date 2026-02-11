@@ -1,22 +1,34 @@
 # app/tools/tickets.py
+# from  import headers
+import requests
 import httpx
+from fastapi import Request
 from app.config import CRM_SYNC_BASE, INTERNAL_API_BASE
-
+from app.redis_client import get_cached, set_cached, delete_cached
+# from ui.streamlit_app import headers
 async def get_tickets(
-    customer_name: str | None = None,
+    customer_id: int | None = None,
     status: str | None = None,
     priority: str | None = None,
+    request: Request = None
 ):
     params = {}
-    if customer_name:
-        params["customer_name"] = customer_name
+    if customer_id is not None:
+        params["customer_id"] = customer_id
+    token = get_cached("token")
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
+    print("-----------------------------------------")
+    print("Headers in get_tickets:", headers)
+    print("-----------------------------------------")
     if status:
         params["status"] = status
     if priority:
         params["priority"] = priority
 
     async with httpx.AsyncClient() as client:
-        res = await client.get(f"{CRM_SYNC_BASE}/sync/tickets/hubspot", params=params)
+        res = await client.get(f"{CRM_SYNC_BASE}/sync/tickets/hubspot", params=params,headers = headers)
         res.raise_for_status()
         return res.json().get("tickets", [])
 
