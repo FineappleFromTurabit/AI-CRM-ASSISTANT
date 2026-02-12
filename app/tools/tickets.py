@@ -1,8 +1,9 @@
 # app/tools/tickets.py
 # from  import headers
+from wsgiref import headers
 import requests
 import httpx
-from fastapi import Request
+from fastapi import Request,HTTPException
 from app.config import CRM_SYNC_BASE, INTERNAL_API_BASE
 from app.redis_client import get_cached, set_cached, delete_cached
 # from ui.streamlit_app import headers
@@ -49,11 +50,14 @@ async def create_ticket(
         "priority": priority.upper(),
         "assigned_to": assigned_to
     }
-
+    token = get_cached("token")
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
     async with httpx.AsyncClient(timeout=20) as client:
         res = await client.post(
             f"{CRM_SYNC_BASE}/sync/tickets/create/direct",
-            json=payload
+            json=payload,headers=headers
         )
         res.raise_for_status()
         data =  res.json()
@@ -68,3 +72,68 @@ async def create_ticket(
         "priority": priority,
         "status": "open"
     }
+
+async def create_customer(mail: str, name: str, company: str):
+    payload = {
+        "email": mail,
+        "name": name,
+        "company": company
+    }
+    token = get_cached("token")
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
+    async with httpx.AsyncClient(timeout=20) as client:
+        res = await client.post(
+            f"{CRM_SYNC_BASE}/sync/customers/create/direct",
+            json=payload,headers=headers
+        )
+        res.raise_for_status()
+        data =  res.json()
+    print("-------------------")
+    print("Customer created:", data)
+    print("-------------------")
+
+    return {
+        "id": data.get("id"),
+        "mail": mail,
+        "name": name,   
+        "company": company
+    }
+
+async def delete_ticket(ticket_id: str):
+    token = get_cached("token") 
+    headers = {"Authorization": f"Bearer {token}" } 
+    response = requests.delete(f"{CRM_SYNC_BASE}/sync/tickets/{ticket_id}", headers=headers)
+    return {
+        "status": response.status_code,
+        "message": response.text
+    }
+
+async def update_ticket(hubspot_ticket_id: str, title: str | None = None, description: str | None = None, priority: str | None = None, status_stage: str | None = None):
+    payload = {}
+    if title:
+        payload["title"] = title
+    if description:
+        payload["description"] = description
+    if priority:
+        payload["priority"] = priority.upper()
+    if status_stage:
+        payload["status_stage"] = status_stage.lower()
+
+    token = get_cached("token")
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
+    async with httpx.AsyncClient(timeout=20) as client:
+        res = await client.patch(
+            f"{CRM_SYNC_BASE}/sync/tickets/{hubspot_ticket_id}",
+            json=payload,headers=headers
+        )
+        res.raise_for_status()
+        data =  res.json()
+    print("-------------------")
+    print("Ticket updated:", data)
+    print("-------------------")
+
+    return data

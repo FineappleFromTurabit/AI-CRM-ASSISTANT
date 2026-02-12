@@ -1,7 +1,7 @@
 # app/ai_crm_assistant.py
 
 from app.llm.agent import analyze_intent
-from app.tools.tickets import get_tickets, create_ticket
+from app.tools.tickets import delete_ticket, get_tickets, create_ticket,create_customer,update_ticket
 from app.tools.analytics import ticket_stats
 from app.llm.agent import client
 from app.config import MODEL_NAME
@@ -115,13 +115,33 @@ async def run_ai(message: str):
     # --------------------------------------------------
     if action == "INSIGHTS":
         stats = await ticket_stats()
+        tickets = await get_tickets()
+        prompt = f"""
+You are a CRM analytics assistant.
 
-        return (
-            f"You have {stats['total']} total tickets.\n"
-            f"{stats['open']} are open and {stats['closed']} are closed.\n"
-            f"{stats['high_priority']} are high priority.\n\n"
-            "Focus first on high-priority open tickets."
-        )
+You are given a list of support tickets.
+Analyze them and provide:
+- total ticket count
+- number of open vs closed tickets
+- high priority issues
+- main problem patterns
+- clear recommendation on what to work on first
+
+Rules:
+- Base your analysis ONLY on provided data
+- Be concise and professional
+- No JSON required, respone in whatever user said format they want (text, table, bullet points, etc)
+-also provide ticket data if user wants to see it, but only if they explicitly ask for it, otherwise just provide the analysis and recommendation
+
+input : {stats} {message} {tickets}
+"""
+        response = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=prompt
+    )
+        print('------------------------------INSIGHTS RESPONSE---------------------')
+        print(response.text.strip())
+        return response.text.strip()
 
     # --------------------------------------------------
     # CREATE TICKET → TOOL EXECUTION
@@ -146,7 +166,7 @@ async def run_ai(message: str):
             return "Please provide a title for the ticket."
 
         ticket = await create_ticket(
-            customer_id=customer_id,
+            customer_id=int(customer_id),
             title=title,
             description=description,
             priority=priority,
@@ -154,13 +174,64 @@ async def run_ai(message: str):
         )
 
         return f"✅ Ticket created successfully (Title: {ticket['title']})"
+    
+    if action == "ADD_CUSTOMER":
+    # Use .get() with defaults to avoid errors
+        mail = data.get("customer_mail", "")
+        
+        # Check for 'firstname' OR 'customer_name' (AI can be inconsistent)
+        name = data.get("firstname")
+        
+        company = data.get("company", "")
+
+        # Ensure we don't send empty required fields
+        if not mail or not name:
+            return "❌ Error: I need both an email and a name to create a customer."
+
+        # Call the API
+        customer = await create_customer(mail=mail, name=name, company=company)
+        
+        return f"✅ Customer '{name}' from '{company}' added successfully!"
+    
+    if action == "DELETE_TICKET": 
+        ticket_id = data.get("ticket_id")
+        if not ticket_id:
+            return "Please provide the ticket ID to delete."
+        # Here you would call your delete_ticket function
+        del_ticket = await delete_ticket(ticket_id)
+        if del_ticket["status"] == 200:
+            return f"✅ Ticket with ID {ticket_id} deleted successfully!"
+        else:
+            return f"❌ Failed to delete ticket with ID {ticket_id}. Please verify the ticket exists."
+        
+    
+    if action == "UPDATE_TICKET":
+        hubspot_ticket_id = data.get("ticket_id")
+        if not hubspot_ticket_id:
+            return "Please provide the ticket ID to update."
+        title = None
+        if data.get("title"):
+            title = data["title"]
+        description = None
+        if data.get("description"):
+            description = data["description"]
+        priority = None
+        if data.get("priority"):
+            priority = data["priority"]
+        status_stage = None
+        if data.get("status"):
+            status_stage = data["status"]
+        # Here you would implement the logic to update the ticket
+        # For example, calling an update_ticket function (not implemented here)
+        updated_ticket = await update_ticket(hubspot_ticket_id, title, description, priority, status_stage)
+        return f"✅ Ticket with ID {hubspot_ticket_id} updated successfully!"
 
     # --------------------------------------------------
     # GENERAL CHAT / FALLBACK
     # --------------------------------------------------
     return intent.get("reply", "How can I help you?")
 
-
+    
 async def ai_generate_title_description(raw_text: str) -> tuple[str, str]:
     prompt = f"""
 You are a senior CRM support analyst.
@@ -207,4 +278,5 @@ OUTPUT FORMAT (STRICT JSON ONLY):
             raw_text[:60] or "Customer Issue",
             raw_text
         )
+
 
