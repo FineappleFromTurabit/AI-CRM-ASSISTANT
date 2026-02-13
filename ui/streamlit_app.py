@@ -67,7 +67,7 @@ if not st.session_state.token:
                     st.session_state.token = data["token"]
 
                     st.session_state.user = data["user"]
-                    st.success("✅ Login successful!")
+                    st.success("Login successful!")
                     st.rerun()
                     
                     
@@ -82,7 +82,7 @@ if not st.session_state.token:
 # --------------------------------------------------
 else:
 
-    # 🔒 Auth guard
+    # Auth guard
     if not st.session_state.token:
         st.warning("⚠️ Please login first to access the chatbot.")
         st.stop()
@@ -104,13 +104,25 @@ else:
                 CHAT_API_URL,
                 json={"message": user_input},
                 headers=headers,
-                timeout=15
+                timeout=200
             )
-            payload = res.json()
-            reply = payload.get("reply")
 
-        except Exception:
-            reply = {"type": "error", "message": "Backend not reachable"}
+
+            if res.status_code != 200:
+                reply = {
+                    "type": "error",
+                    "message": f"Backend error: {res.status_code}"
+                }
+            else:
+                payload = res.json()
+                reply = payload.get("reply")
+
+        except requests.exceptions.RequestException as e:
+            reply = {
+                "type": "error",
+                "message": f"Connection error: {str(e)}"
+            }
+
 
         st.session_state.messages.append(("assistant", reply))
 
@@ -146,7 +158,6 @@ else:
                 "4": "Closed"
             })
 
-            st.subheader("📋 Support Tickets")
             st.dataframe(df, use_container_width=True, hide_index=True)
             continue
 
