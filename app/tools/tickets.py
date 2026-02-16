@@ -20,9 +20,7 @@ async def get_tickets(
     headers = {
         "Authorization": f"Bearer {token}"
     }
-    print("-----------------------------------------")
-    print("Headers in get_tickets:", headers)
-    print("-----------------------------------------")
+
     if status:
         params["status"] = status
     if priority:
@@ -37,14 +35,14 @@ async def get_tickets(
 
 
 async def create_ticket(
-    customer_id: int,
+    customer_id: str,
     title: str,
     description: str,
     priority: str,
     assigned_to: int | None = None
 ):
     payload = {
-        "customer_id": customer_id,
+        "customer_mail": customer_id,
         "title": title,
         "description": description,
         "priority": priority.upper(),
@@ -61,9 +59,7 @@ async def create_ticket(
         )
         res.raise_for_status()
         data =  res.json()
-    print("-------------------")
-    print("Ticket created:", data)
-    print("-------------------")
+
 
     return {
         "hubspot_id": data.get("id") or data.get("hubspot_id"),
@@ -90,9 +86,6 @@ async def create_customer(mail: str, name: str, company: str):
         )
         res.raise_for_status()
         data =  res.json()
-    print("-------------------")
-    print("Customer created:", data)
-    print("-------------------")
 
     return {
         "id": data.get("id"),
@@ -132,8 +125,31 @@ async def update_ticket(hubspot_ticket_id: str, title: str | None = None, descri
         )
         res.raise_for_status()
         data =  res.json()
-    print("-------------------")
-    print("Ticket updated:", data)
-    print("-------------------")
-
     return data
+
+async def assign_ticket_logic(ticket_id: str, assigned_to: str):
+    payload = {
+        "assigned_to": assigned_to
+    }
+    token = get_cached("token")
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
+    async with httpx.AsyncClient(timeout=20) as client:
+        res = await client.patch(
+            f"{CRM_SYNC_BASE}/sync/tickets/{ticket_id}/assign",
+            json=payload,headers=headers
+        )
+        res.raise_for_status()
+        data =  res.json()
+    return data
+
+async def get_tickets_by_owner(owner_id: int):
+    token = get_cached("token")
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
+    async with httpx.AsyncClient() as client:
+        res = await client.get(f"{CRM_SYNC_BASE}/sync/agents/{owner_id}/workload", headers=headers)
+        res.raise_for_status()
+        return res.json().get("tickets", [])

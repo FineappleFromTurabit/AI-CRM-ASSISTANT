@@ -1,7 +1,7 @@
 # app/ai_crm_assistant.py
 
 from app.llm.agent import analyze_intent
-from app.tools.tickets import delete_ticket, get_tickets, create_ticket,create_customer,update_ticket
+from app.tools.tickets import assign_ticket_logic, delete_ticket, get_tickets, create_ticket,create_customer, get_tickets_by_owner,update_ticket
 from app.tools.analytics import ticket_stats
 from app.llm.agent import client
 from app.config import MODEL_NAME
@@ -26,7 +26,7 @@ def extract_filters(message: str):
     if "closed" in message:
         filters["status"] = "CLOSED"
 
-    # Detect open tickets (optional)
+    # Detect open tickets
     elif "open" in message:
         filters["status"] = "OPEN"
 
@@ -38,27 +38,13 @@ def extract_filters(message: str):
     return filters
 
 
-# --------------------------------------------------
-# MAIN AI ORCHESTRATOR
-# --------------------------------------------------
+
 async def run_ai(message: str):
     """
     Central AI controller.
     Decides what to do based on intent and routes
     to deterministic logic or AI reasoning.
     """
-    
-
-    # --------------------------------------------------
-    # HARD ROUTE: VIEW TICKETS (NO AI THINKING)
-    # --------------------------------------------------
-    # if "view tickets" in message_lower or "table format" in message_lower:
-    #     tickets = await get_tickets()
-    #     return {
-    #         "type": "tickets",
-    #         "data": tickets
-    #     }
-
     # --------------------------------------------------
     # LLM INTENT ANALYSIS
     # --------------------------------------------------
@@ -72,8 +58,6 @@ async def run_ai(message: str):
     if action == "VIEW_TICKETS":
         filters = extract_filters(message)
         tickets = await get_tickets(**filters)
-        print('- - - - - -  -- - - -- - - - -- - - - - -')
-        print(tickets)
         filtered_tickets = []
 
         for t in tickets:
@@ -102,9 +86,15 @@ async def run_ai(message: str):
 
                 if t.get("priority") != data["priority"].upper():
                     keep = False
+            
+            if data.get('ticket_id'):
+                if t.get('hubspot_id') != data['ticket_id']:
+                    keep = False
 
             if keep:
                 filtered_tickets.append(t)
+            
+            
             
         return {
             "type": "tickets",
@@ -133,21 +123,22 @@ Rules:
 - No JSON required, respone in whatever user said format they want (text, table, bullet points, etc)
 -also provide ticket data if user wants to see it, but only if they explicitly ask for it, otherwise just provide the analysis and recommendation
 
-input : {stats} {message} {tickets}
+input : {stats} {message} 
+
+you have to filter tickets as user said from this data {tickets}
+EXAMPLE USER REQUESTS:today ticket so you have to filter column created_at with today date, or give me high priority ticket so you have to filter column priority with high value, or give me open ticket so you have to filter column status with open value, or give me high priority open ticket so you have to filter column priority with high value and column status with open value, etc
 """
         response = client.models.generate_content(
         model=MODEL_NAME,
         contents=prompt
     )
-        print('------------------------------INSIGHTS RESPONSE---------------------')
-        print(response.text.strip())
         return response.text.strip()
 
     # --------------------------------------------------
     # CREATE TICKET → TOOL EXECUTION
     # --------------------------------------------------
     if action == "CREATE_TICKET":
-        customer_id = data.get("customer_id")
+        customer_id = data.get("customer_mail")
         raw_text = f"{data.get('title', '')}\n{data.get('description', '')}".strip()
 
         if not raw_text:
@@ -160,20 +151,22 @@ input : {stats} {message} {tickets}
         assigned_to = data.get("assigned_to")
 
         if not customer_id:
-            return "Please provide a customer_id to create the ticket."
+            
+            return "Please provide a mail of customer to create the ticket."
+
 
         if not title:
             return "Please provide a title for the ticket."
 
         ticket = await create_ticket(
-            customer_id=int(customer_id),
+            customer_id=customer_id,
             title=title,
             description=description,
             priority=priority,
             assigned_to=assigned_to
         )
 
-        return f"✅ Ticket created successfully (Title: {ticket['title']})"
+        return f"Ticket created successfully (Title: {ticket['title']})"
     
     if action == "ADD_CUSTOMER":
     # Use .get() with defaults to avoid errors
@@ -186,12 +179,12 @@ input : {stats} {message} {tickets}
 
         # Ensure we don't send empty required fields
         if not mail or not name:
-            return "❌ Error: I need both an email and a name to create a customer."
+            return "Error: I need both an email and a name to create a customer."
 
         # Call the API
         customer = await create_customer(mail=mail, name=name, company=company)
         
-        return f"✅ Customer '{name}' from '{company}' added successfully!"
+        return f"Customer '{name}' from '{company}' added successfully!"
     
     if action == "DELETE_TICKET": 
         ticket_id = data.get("ticket_id")
@@ -200,10 +193,33 @@ input : {stats} {message} {tickets}
         # Here you would call your delete_ticket function
         del_ticket = await delete_ticket(ticket_id)
         if del_ticket["status"] == 200:
-            return f"✅ Ticket with ID {ticket_id} deleted successfully!"
+            return f"Ticket with ID {ticket_id} deleted successfully!"
+        elif del_ticket["status"] == 404:
+            return f"Failed to delete ticket with ID {ticket_id}. Please verify the ticket exists."
+        elif del_ticket["status"] == 401:
+            return f"Unauthorized. Please check your API token."
+        elif del_ticket["status"] == 400:
+            return f"Bad request. Please check the ticket ID format."
+        elif del_ticket["status"] == 403:
+            return f"Forbidden. You don't have permission to delete this ticket."
         else:
-            return f"❌ Failed to delete ticket with ID {ticket_id}. Please verify the ticket exists."
-        
+            return f"Failed to delete ticket with ID {ticket_id}. Status code: {del_ticket['status']}. Message: {del_ticket['message']}"
+            
+    if action == "ASSIGN_TICKET":
+
+        ticket_id = data.get("ticket_id")
+        assigned_to = data.get("assigned_to")
+
+        if not ticket_id:
+            return "Which ticket should I assign?"
+
+        if not assigned_to:
+            return "Which agent should I assign it to?"
+
+        await assign_ticket_logic(ticket_id, assigned_to)
+
+        return f"✅ Ticket {ticket_id} assigned successfully"
+
     
     if action == "UPDATE_TICKET":
         hubspot_ticket_id = data.get("ticket_id")
@@ -221,10 +237,30 @@ input : {stats} {message} {tickets}
         status_stage = None
         if data.get("status"):
             status_stage = data["status"]
-        # Here you would implement the logic to update the ticket
-        # For example, calling an update_ticket function (not implemented here)
+
         updated_ticket = await update_ticket(hubspot_ticket_id, title, description, priority, status_stage)
-        return f"✅ Ticket with ID {hubspot_ticket_id} updated successfully!"
+        return f"Ticket with ID {hubspot_ticket_id} updated successfully!"
+    
+
+
+    if action == "VIEW_ASSIGNED_TICKETS":
+
+        assigned_to = data.get("assigned_to")
+
+        if not assigned_to:
+            return "Which agent should I check workload for?"
+
+        tickets = await get_tickets_by_owner(assigned_to)
+
+        return {
+            "type": "workload",
+            "data": {
+                "tickets": tickets
+            }
+        }
+
+
+
 
     # --------------------------------------------------
     # GENERAL CHAT / FALLBACK

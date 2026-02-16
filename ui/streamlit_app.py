@@ -162,6 +162,43 @@ else:
             continue
 
         # Error message
+
+        
+        if isinstance(msg, dict) and msg.get("type") == "workload":
+
+            data = msg["data"]
+            tickets = data.get("tickets", [])
+
+            rows = []
+            for t in tickets:
+                props = t["properties"]
+
+                rows.append({
+                    "ID": t["id"],
+                    "Title": props.get("subject"),
+                   
+                    "Priority": props.get("hs_ticket_priority"),
+                    "Status": props.get("hs_pipeline_stage"),
+                    "Created": props.get("createdate")
+                })
+
+            df = pd.DataFrame(rows)
+
+            if df.empty:
+                st.warning("No tickets assigned to this agent.")
+            else:
+                df["Priority"] = df["Priority"].fillna("Medium").str.capitalize()
+
+                df["Status"] = df["Status"].replace({
+                    "1": "Open",
+                    "2": "In Progress",
+                    "4": "Closed"
+                })
+
+                st.subheader("🎯 Assigned Tickets")
+                st.dataframe(df, use_container_width=True, hide_index=True)
+
+            continue
         if isinstance(msg, dict) and msg.get("type") == "error":
             st.error(msg.get("message", "Something went wrong"))
             continue

@@ -9,8 +9,6 @@ async def ticket_stats():
     high_priority = 0
 
     for t in tickets:
-        print("-----")
-        print(t)
         status = t.get("status", "")
         priority = t.get("priority", "")
         if priority != None: priority = priority.lower()
